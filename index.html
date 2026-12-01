@@ -1141,7 +1141,7 @@ function pageBoxCss(){
   return `@page{size:A4;margin:16mm 0 14mm;
     @top-left{content:${cssStr(hfSchool())};${f}padding-left:12.7mm;vertical-align:bottom;padding-bottom:2mm;border-bottom:.6pt solid #999}
     @top-right{content:${cssStr(t ? 'គ្រូបង្រៀន៖ ' + t : '')};${f}padding-right:12.7mm;vertical-align:bottom;padding-bottom:2mm;border-bottom:.6pt solid #999}
-    @bottom-center{content:"ទំព័រ " counter(page, khmer) " / " counter(pages, khmer);${f}}
+    @bottom-center{content:"ទំព័រ" counter(page, khmer);${f}}
   }`;
 }
 function printPlans(items){ printHtml(items.map(x => sheetHtml(buildPlan(x.c, x.r))).join(''), 'កិច្ចតែងការបង្រៀន'); }
@@ -1217,7 +1217,7 @@ function docxPackage(bodyXml, margins){
     const hr = (txt) => R(txt, { size: 9.5 });
     const fld = (code) => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${R('1', { size: 9.5 })}<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
     zip.file('word/header1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr ${W}><w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="4" w:space="1" w:color="999999"/></w:pBdr><w:tabs><w:tab w:val="right" w:pos="${tw}"/></w:tabs><w:spacing w:after="0"/></w:pPr>${hr(hfSchool())}${t ? hr('\t' + 'គ្រូបង្រៀន៖ ' + t) : ''}</w:p></w:hdr>`);
-    zip.file('word/footer1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr ${W}><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="0"/></w:pPr>${hr('ទំព័រ ')}${fld('PAGE')}${hr(' / ')}${fld('NUMPAGES')}</w:p></w:ftr>`);
+    zip.file('word/footer1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr ${W}><w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="0"/></w:pPr>${hr('ទំព័រ')}${fld('PAGE')}</w:p></w:ftr>`);
   }
   zip.file('word/document.xml', doc);
   zip.file('word/styles.xml', styles);
@@ -1745,6 +1745,7 @@ async function aiRunMany(items, pg){
 
 /* ================= settings & template UI ================= */
 function renderSettings(){
+  setTimeout(renderHfPreview, 0);
   const st = S.settings;
   const f = (k, l, t = 'text', extra = '') => `<label class="f">${l}<input type="${t}" value="${esc(st[k])}" ${extra} onchange="S.settings['${k}']=this.type==='number'?+this.value:this.value;save();settingsChanged()"></label>`;
   $('setForm').innerHTML = `
@@ -1760,6 +1761,7 @@ function renderSettings(){
     <label class="f">ពុម្ពអក្សរអត្ថបទ<input type="text" list="fontList" value="${esc(st.font)}" onchange="S.settings.font=this.value;save();settingsChanged()"></label>
     <label class="f">ពុម្ពអក្សរចំណងជើង<input type="text" list="fontList" value="${esc(st.headFont)}" onchange="S.settings.headFont=this.value;save();settingsChanged()"></label>
     ${f('size', 'ទំហំអក្សរ (pt)', 'number', 'min="9" max="16" step="0.5"')}
+    <div style="grid-column:1/-1" id="hfPreview"></div>
     <label class="f">ក្បាលទំព័រ (សាលា + ឈ្មោះគ្រូ) និងលេខទំព័រ ក្នុង PDF / Word<select onchange="S.settings.hf=this.value==='1';save()"><option value="1" ${st.hf !== false ? 'selected' : ''}>បង្ហាញ</option><option value="0" ${st.hf === false ? 'selected' : ''}>មិនបង្ហាញ</option></select></label>
     <label class="f">លំនាំតាមប្រភេទមេរៀន (អំណាន សំណេរ វេយ្យាករណ៍ គណិត...)<select onchange="S.settings.smart=this.value==='1';save();settingsChanged()"><option value="1" ${st.smart !== false ? 'selected' : ''}>បើក (ណែនាំ)</option><option value="0" ${st.smart === false ? 'selected' : ''}>បិទ (ប្រើលំនាំរួមតែមួយ)</option></select></label>
     <div style="grid-column:1/-1;border-top:1px solid var(--line);padding-top:8px"><b style="color:var(--brand)">🤖 AI (Google Gemini)</b> <span class="muted">— យក API Key ឥតគិតថ្លៃពី aistudio.google.com/apikey • Key រក្សាទុកតែក្នុង browser នេះ</span><br><span class="muted">${SERVER_AI ? '✔ Server សាលាមាន Key រួចហើយ — អាចទុកប្រអប់ខាងក្រោមទទេ ហើយប្រើបានភ្លាម។ បើដាក់ Key ផ្ទាល់ខ្លួន នឹងប្រើ Key របស់អ្នកជំនួស។' : 'Server សាលាមិនទាន់មាន Key — សូមដាក់ Key ផ្ទាល់ខ្លួន។'}</span></div>
@@ -1769,7 +1771,9 @@ function renderSettings(){
     <label class="f">ផ្ញើទំព័រ PDF មេរៀនទៅ AI<select onchange="S.settings.aiUsePdf=this.value==='1';save()"><option value="1" ${st.aiUsePdf !== false ? 'selected' : ''}>បាទ/ចាស (ត្រូវតាមខ្លឹមសារសៀវភៅ)</option><option value="0" ${st.aiUsePdf === false ? 'selected' : ''}>ទេ (តាមឈ្មោះមេរៀន)</option></select></label>
     <datalist id="fontList"><option value="Khmer OS Siemreap"><option value="Khmer OS Battambang"><option value="Khmer OS Content"><option value="Khmer OS Muol Light"><option value="Khmer OS Muol"><option value="Khmer"><option value="Kantumruy Pro"><option value="Noto Sans Khmer"></datalist>`;
 }
-function settingsChanged(){ if(plSel) renderPlanEditor(); }
+function renderHfPreview(){ const el = $('hfPreview'); if(!el) return; const t = hfTeacher();
+  el.innerHTML = `<div class="muted" style="margin-bottom:4px">មើលក្បាល និងជើងទំព័រ PDF / Word (យកពី «សាលាបឋមសិក្សា» និង «ឈ្មោះគ្រូបង្រៀន» ខាងលើ)</div><div style="border:1px solid var(--line);border-radius:10px;background:#fff;color:#333;padding:8px 14px;font-size:12.5px"><div style="display:flex;justify-content:space-between;border-bottom:1px solid #999;padding-bottom:3px"><span>${esc(hfSchool())}</span><span>${t ? 'គ្រូបង្រៀន៖ ' + esc(t) : '<i style="color:#b3261e">សូមបំពេញឈ្មោះគ្រូបង្រៀន</i>'}</span></div><div style="height:26px"></div><div style="text-align:center">ទំព័រ១</div></div>`; }
+function settingsChanged(){ renderHfPreview(); if(plSel) renderPlanEditor(); }
 function renderTplForm(){
   const cid = $('tplScope').value; const base = cid ? Object.assign({}, S.tpl, S.tplBy[cid] || {}) : S.tpl;
   const ov = cid ? (S.tplBy[cid] || {}) : {};
