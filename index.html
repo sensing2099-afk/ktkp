@@ -581,12 +581,19 @@ function mkRow(month, week, content, page, hours, note, type){
   if(!type) type = (/^(មេរៀនទី|ជំពូកទី|ផ្នែកទី|ប្រធានបទទី)/.test(content) && !hours) ? 'header' : 'lesson';
   return { id: uid(), month: normMonth(month), week: String(week || '').trim(), content, page: String(page || '').replace(/ /g, '').trim(), hours, note: String(note || '').trim(), type };
 }
-function addCurriculum(subject, grade, rows){
-  const c = { id: uid(), subject: subject || 'មុខវិជ្ជាថ្មី', grade: grade || '', pdfOffset: 0, pdfName: '', rows, _user: 1 };
+function addCurriculum(subject, grade, rows, section){
+  const c = { id: uid(), subject: subject || 'មុខវិជ្ជាថ្មី', grade: grade || toKh(S.settings.defGrade || ''), section: S.settings.defSection || '', pdfOffset: 0, pdfName: '', rows, _user: 1 };
+  if(section !== undefined) c.section = section;
   S.curricula.push(c); return c;
 }
 const getCur = id => S.curricula.find(c => c.id === id);
-function curLabel(c){ return `${c.subject}${c.grade ? ' • ថ្នាក់ទី' + toKh(c.grade) : ''}`; }
+const GRADES = ['១','២','៣','៤','៥'];
+const SECTIONS = ['ក','ខ','គ','ឃ','ង'];
+function classOf(c){ return toKh(c.grade || '') + (c.section || ''); }
+function curLabel(c){ return `${c.subject}${c.grade ? ' • ថ្នាក់ទី' + classOf(c) : ''}`; }
+function gradeSelect(id, val, onch){ val = toKh(val || ''); const opts = [...GRADES]; if(val && !opts.includes(val)) opts.push(val);
+  return `<select ${id ? `id="${id}"` : ''} ${onch ? `onchange="${onch}"` : ''}><option value="">—</option>${opts.map(g => `<option value="${g}" ${g === val ? 'selected' : ''}>ថ្នាក់ទី${g}</option>`).join('')}</select>`; }
+function sectionSelect(id, val, onch){ return `<select ${id ? `id="${id}"` : ''} ${onch ? `onchange="${onch}"` : ''}><option value="">—</option>${SECTIONS.map(x => `<option value="${x}" ${x === val ? 'selected' : ''}>${x}</option>`).join('')}</select>`; }
 function lessonRows(c){ return c.rows.filter(r => r.type === 'lesson'); }
 function chapterOf(c, row){ let ch = ''; for(const r of c.rows){ if(r.type === 'header') ch = r.content; if(r === row) break; } return ch; }
 /* fill down empty month/week */
@@ -676,7 +683,7 @@ function importCsv(inp){
   rd.onload = () => {
     const rows = rowsFromTable(parseDelimited(rd.result));
     if(!rows.length){ toast('គ្មានទិន្នន័យ'); return; }
-    askSubject(f.name.replace(/\.\w+$/, ''), (s, g) => { const c = addCurriculum(s, g, rows); curSel = c.id; save(); renderAll(); toast(`បាននាំចូល ${toKh(rows.length)} ជួរ`); });
+    askSubject(f.name.replace(/\.\w+$/, ''), (s, g, sec) => { const c = addCurriculum(s, g, rows, sec); curSel = c.id; save(); renderAll(); toast(`បាននាំចូល ${toKh(rows.length)} ជួរ`); });
   };
   rd.readAsText(f, 'utf-8');
 }
@@ -695,22 +702,22 @@ function downloadCsvTemplate(){
 function openPaste(){
   showModal(`<h3 style="margin-top:0">បិទភ្ជាប់តារាងពី Excel / Word</h3>
   <p class="muted">ចម្លងជួរឈរ៖ ខែ | សប្តាហ៍ | ខ្លឹមសារមេរៀន | ទំព័រ | ចំ.ម៉ោង | ផ្សេងៗ ហើយបិទភ្ជាប់ខាងក្រោម (ក្រឡាខែ/សប្តាហ៍ទទេ នឹងយកតម្លៃពីជួរខាងលើ)។</p>
-  <div class="grid2"><label class="f">មុខវិជ្ជា<input type="text" id="pSub" placeholder="ឧ. ភាសាខ្មែរ"></label><label class="f">ថ្នាក់ទី<input type="text" id="pGr" placeholder="ឧ. ៤"></label></div>
+  <div class="grid2"><label class="f">មុខវិជ្ជា<input type="text" id="pSub" placeholder="ឧ. ភាសាខ្មែរ"></label><label class="f">ថ្នាក់ទី${gradeSelect('pGr', S.settings.defGrade)}</label><label class="f">ថ្នាក់ (ក-ង)${sectionSelect('pSec', S.settings.defSection)}</label></div>
   <textarea id="pTxt" style="min-height:260px;margin-top:8px;font-size:12.5px"></textarea>
   <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" onclick="closeModal()">បោះបង់</button><button class="btn pri" onclick="doPaste()">នាំចូល</button></div>`);
 }
 function doPaste(){
   const rows = rowsFromTable(parseDelimited($('pTxt').value));
   if(!rows.length){ toast('គ្មានទិន្នន័យ'); return; }
-  const c = addCurriculum($('pSub').value.trim() || 'មុខវិជ្ជាថ្មី', toKh($('pGr').value.trim()), rows); curSel = c.id;
+  const c = addCurriculum($('pSub').value.trim() || 'មុខវិជ្ជាថ្មី', $('pGr').value, rows, $('pSec').value); curSel = c.id;
   closeModal(); save(); renderAll(); toast(`បាននាំចូល ${toKh(rows.length)} ជួរ`);
 }
 function askSubject(def, cb){
-  showModal(`<h3 style="margin-top:0">ព័ត៌មានកម្មវិធីសិក្សា</h3><div class="grid2"><label class="f">មុខវិជ្ជា<input type="text" id="aSub" value="${esc(def)}"></label><label class="f">ថ្នាក់ទី<input type="text" id="aGr"></label></div>
+  showModal(`<h3 style="margin-top:0">ព័ត៌មានកម្មវិធីសិក្សា</h3><div class="grid2"><label class="f">មុខវិជ្ជា<input type="text" id="aSub" value="${esc(def)}"></label><label class="f">ថ្នាក់ទី${gradeSelect('aGr', S.settings.defGrade)}</label><label class="f">ថ្នាក់ (ក-ង)${sectionSelect('aSec', S.settings.defSection)}</label></div>
   <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" onclick="closeModal()">បោះបង់</button><button class="btn pri" id="aOk">យល់ព្រម</button></div>`);
-  $('aOk').onclick = () => { const s = $('aSub').value.trim(), g = toKh($('aGr').value.trim()); closeModal(); cb(s, g); };
+  $('aOk').onclick = () => { const s = $('aSub').value.trim(), g = $('aGr').value, sec = $('aSec').value; closeModal(); cb(s, g, sec); };
 }
-function newCurriculum(){ askSubject('', (s, g) => { const c = addCurriculum(s, g, [mkRow('វិច្ឆិកា','១','','','','','lesson')]); curSel = c.id; save(); renderAll(); }); }
+function newCurriculum(){ askSubject('', (s, g, sec) => { const c = addCurriculum(s, g, [mkRow('វិច្ឆិកា','១','','','','','lesson')], sec); curSel = c.id; save(); renderAll(); }); }
 function loadSample(){
   if(!SAMPLE) return;
   for(const t of SAMPLE){ const c = addCurriculum(t.subject, t.grade, t.rows.map(r => mkRow(r[0], r[1], r[2], r[3], r[4], r[5], r[6]))); fillDown(c.rows); curSel = curSel || c.id; }
@@ -733,7 +740,8 @@ function renderCurEditor(){
   const months = [...new Set(c.rows.map(r => r.month).filter(Boolean))];
   let h = `<div class="row" style="margin-bottom:8px">
     <label class="f" style="width:220px">មុខវិជ្ជា<input type="text" value="${esc(c.subject)}" onchange="getCur('${c.id}').subject=this.value;save();renderCurChips();refreshSelects()"></label>
-    <label class="f" style="width:90px">ថ្នាក់ទី<input type="text" value="${esc(c.grade)}" onchange="getCur('${c.id}').grade=toKh(this.value);save();renderCurChips();refreshSelects()"></label>
+    <label class="f" style="width:120px">ថ្នាក់ទី${gradeSelect('', c.grade, `getCur('${c.id}').grade=this.value;save();renderCurChips();refreshSelects()`)}</label>
+    <label class="f" style="width:90px">ថ្នាក់${sectionSelect('', c.section || '', `getCur('${c.id}').section=this.value;save();renderCurChips();refreshSelects()`)}</label>
     <div class="stat"><div>មេរៀន <b>${toKh(lessonRows(c).length)}</b></div><div>សរុបម៉ោង <b>${toKh(hrs)}</b></div><div>ខែ <b>${toKh(months.length)}</b></div></div>
     <span style="flex:1"></span>
     <button class="btn sm" onclick="addRow('${c.id}')">＋ ជួរថ្មី</button>
@@ -796,7 +804,7 @@ function buildPlan(c, row){
   const date = o.date !== undefined ? o.date : (S.settings.autoDate ? autoDate(c, row) : '');
   const P = {
     date: date ? khDate(date) : '', dateIso: date,
-    grade: o.grade !== undefined ? o.grade : `ទី ${toKh(c.grade)}`,
+    grade: o.grade !== undefined ? o.grade : `ទី ${classOf(c)}`,
     subject: o.subject !== undefined ? o.subject : c.subject,
     teacher: o.teacher !== undefined ? o.teacher : `${S.settings.teacherTitle} ${S.settings.teacher}`.trim(),
     title: o.title !== undefined ? o.title : row.content,
@@ -847,10 +855,25 @@ function sheetHtml(P){
   <tr><td class="c"><p>បានឃើញ និងពិនិត្យ</p><p>${esc(S.settings.principal)}</p></td><td></td></tr></table>
   </div>`;
 }
+const KH_ANIMALS = ['ជូត','ឆ្លូវ','ខាល','ថោះ','រោង','ម្សាញ់','មមី','មមែ','វក','រកា','ច','កុរ'];
+const KH_ERAS = ['សំរឹទ្ធិស័ក','ឯកស័ក','ទោស័ក','ត្រីស័ក','ចត្វាស័ក','បញ្ចស័ក','ឆស័ក','សប្តស័ក','អដ្ឋស័ក','នព្វស័ក'];
+/* year part of the lunar line (animal year, era, Buddhist Era) — approximate: new year ~14 April, BE changes ~Visakha (late May) */
+function lunarYearPart(iso){
+  const [y, m, d] = iso.split('-').map(Number);
+  const ky = (m > 4 || (m === 4 && d >= 14)) ? y : y - 1;
+  const be = (m > 5 || (m === 5 && d >= 25)) ? y + 544 : y + 543;
+  return `ឆ្នាំ${KH_ANIMALS[((ky - 2020) % 12 + 12) % 12]} ${KH_ERAS[((ky - 2018) % 10 + 10) % 10]} ព.ស.${toKh(be)}`;
+}
+function sigDateIso(P){ const st = S.settings; const mode = st.sigMode || (st.sigFillDate ? 'lesson' : 'dots');
+  if(mode === 'lesson') return P.dateIso || ''; if(mode === 'fixed') return st.sigDate || ''; if(mode === 'today'){ const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`; } return ''; }
 function sigParts(P){
+  const st = S.settings; const iso = sigDateIso(P);
   let solar = '..............ថ្ងៃទី........... ខែ.............ឆ្នាំ............';
-  if(S.settings.sigFillDate && P.dateIso){ const [y, m, d] = P.dateIso.split('-').map(Number); solar = `..............ថ្ងៃទី${toKh(d)} ខែ${MONTHS[m - 1]} ឆ្នាំ${toKh(y)}`; }
-  return { lunar: 'ថ្ងៃ....................ខែ..............ឆ្នាំ...........ស័ក ព.ស.២៥......', solar };
+  let lunar = 'ថ្ងៃ....................ខែ..............ឆ្នាំ...........ស័ក ព.ស.២៥......';
+  if(iso){ const [y, m, d] = iso.split('-').map(Number); solar = `${st.sigPlace ? st.sigPlace + ' ' : '..............'}ថ្ងៃទី${toKh(d)} ខែ${MONTHS[m - 1]} ឆ្នាំ${toKh(y)}`;
+    if(st.sigLunarAuto !== false) lunar = `ថ្ងៃ.................ខែ.............${lunarYearPart(iso)}`; }
+  if((st.sigLunar || '').trim()) lunar = st.sigLunar.trim();
+  return { lunar, solar };
 }
 function sheetCssVars(){ return `--sheet-font:"${S.settings.font}","Khmer OS Siemreap","Noto Sans Khmer",sans-serif;--sheet-head:"${S.settings.headFont}","Khmer OS Muol Light","Moul",serif;--sheet-size:${+S.settings.size || 12}pt`; }
 
@@ -1089,7 +1112,7 @@ async function doExport(kind){
   const items = exItems(); if(!items.length){ toast('គ្មានមេរៀនដែលត្រូវនាំចេញ'); return; }
   const scope = document.querySelector('input[name=exScope]:checked').value;
   const curs = [...new Set(items.map(x => x.c))];
-  const base = 'កិច្ចតែងការ_' + (curs.length === 1 ? curs[0].subject + (curs[0].grade ? '_ថ្នាក់ទី' + curs[0].grade : '') : 'ច្រើនមុខវិជ្ជា') +
+  const base = 'កិច្ចតែងការ_' + (curs.length === 1 ? curs[0].subject + (curs[0].grade ? '_ថ្នាក់ទី' + classOf(curs[0]) : '') : 'ច្រើនមុខវិជ្ជា') +
     (scope === 'month' ? '_ខែ' + $('exMonth').value : scope === 'week' ? '_ខែ' + $('exMonth2').value + '_សប្តាហ៍' + toKh($('exWeek').value) : scope === 'sel' ? '_ជ្រើសរើស' : scope === 'ready' ? '_រួចរាល់' : '_ពេញឆ្នាំ');
   if(kind === 'pdf'){ printPlans(items); return; }
   toast('កំពុងបង្កើតឯកសារ...');
@@ -1232,7 +1255,7 @@ function curriculumXml(c){
   x += Pp(R('ការិយាល័យអប់រំយុវជន និងកីឡានៃរដ្ឋបាលស្រុក/ក្រុង៖ ' + (st.office || '............................'), { font: head, size: 10 }));
   x += Pp(R('កម្រងសាលារៀន៖ ' + (st.cluster || '.......................................'), { font: head, size: 10 }));
   x += Pp(R('សាលាបឋមសិក្សា ៖ ' + ((st.school || '').replace(/^សាលាបឋមសិក្សា\s*/, '') || '....................................'), { font: head, size: 10 }), { after: 120 });
-  x += Pp(R(`កម្មវិធីសិក្សា${c.subject}ថ្នាក់ទី${toKh(c.grade)}`, { font: head, size: 12 }), { align: 'center', after: 80 });
+  x += Pp(R(`កម្មវិធីសិក្សា${c.subject}ថ្នាក់ទី${classOf(c)}`, { font: head, size: 12 }), { align: 'center', after: 80 });
   const w = [1300, 900, tw - 1300 - 900 - 800 - 900 - 1000, 800, 900, 1000];
   const hdr = ['ឈ្មោះខែ', 'សប្តាហ៍', 'ខ្លឹមសារមេរៀន', 'ទំព័រ', 'ចំ.ម៉ោង', 'ផ្សេងៗ'];
   let rows = `<w:tr><w:trPr><w:tblHeader/></w:trPr>${hdr.map((t, i) => cellXml(w[i], Pp(R(t, { b: true, size: 11 }), { align: 'center' }), { vAlign: 'center' })).join('')}</w:tr>`;
@@ -1269,7 +1292,7 @@ function printCurriculum(){
     const hrs = lessonRows(c).reduce((a, r) => a + (+toAr(r.hours) || 0), 0);
     return `<div class="sheet" style="padding:12.7mm"><p class="h2">ព្រះរាជាណាចក្រកម្ពុជា</p><p class="h2">ជាតិ សាសនា ព្រះមហាក្សត្រ</p><p class="orn">❀❀❀</p>
     <p style="font-family:var(--sheet-head);font-size:10pt">ការិយាល័យអប់រំយុវជន និងកីឡានៃរដ្ឋបាលស្រុក/ក្រុង៖ ${esc(st.office || '............................')}</p><p style="font-family:var(--sheet-head);font-size:10pt">កម្រងសាលារៀន៖ ${esc(st.cluster || '..............................')}</p><p style="font-family:var(--sheet-head);font-size:10pt;margin-bottom:6px">សាលាបឋមសិក្សា ៖ ${esc((st.school || '').replace(/^សាលាបឋមសិក្សា\s*/, '') || '..............................')}</p>
-    <p class="h2" style="margin-bottom:6px">កម្មវិធីសិក្សា${esc(c.subject)}ថ្នាក់ទី${toKh(c.grade)}</p>
+    <p class="h2" style="margin-bottom:6px">កម្មវិធីសិក្សា${esc(c.subject)}ថ្នាក់ទី${classOf(c)}</p>
     <table class="cur"><thead><tr><th style="width:17mm">ឈ្មោះខែ</th><th style="width:14mm">សប្តាហ៍</th><th>ខ្លឹមសារមេរៀន</th><th style="width:13mm">ទំព័រ</th><th style="width:15mm">ចំ.ម៉ោង</th><th style="width:17mm">ផ្សេងៗ</th></tr></thead><tbody>${body}</tbody></table>
     <p style="text-align:right;margin-top:4px">សរុបចំនួនម៉ោង ${toKh(hrs)}</p>
     <table class="sig"><tr><td></td><td class="c"><p>ថ្ងៃ ............ ខែ ............ ព.ស ២៥..........</p><p>ត្រូវនឹងថ្ងៃទី ....... ខែ ........ ឆ្នាំ ២០.......</p></td></tr><tr><td class="c"><p>បានឃើញ និងឯកភាព</p><p>${esc(S.settings.principal.replace(/សាលា$/, '') || 'នាយក/នាយិកា')}</p></td><td class="c"><p>គ្រូប្រចាំថ្នាក់</p></td></tr></table></div>`;
@@ -1745,7 +1768,7 @@ async function aiRunMany(items, pg){
 
 /* ================= settings & template UI ================= */
 function renderSettings(){
-  setTimeout(renderHfPreview, 0);
+  setTimeout(() => { renderHfPreview(); renderSigPreview(); }, 0);
   const st = S.settings;
   const f = (k, l, t = 'text', extra = '') => `<label class="f">${l}<input type="${t}" value="${esc(st[k])}" ${extra} onchange="S.settings['${k}']=this.type==='number'?+this.value:this.value;save();settingsChanged()"></label>`;
   $('setForm').innerHTML = `
@@ -1757,7 +1780,16 @@ function renderSettings(){
     ${f('office', 'ការិយាល័យអប់រំ ស្រុក/ក្រុង')}
     ${f('yearStart', 'ឆ្នាំសិក្សាចាប់ផ្ដើម (ឧ. ២០២៦ សម្រាប់ ២០២៦-២០២៧)', 'number')}
     <label class="f">កាលបរិច្ឆេទស្វ័យប្រវត្តិ (តាមខែ + សប្តាហ៍ ច័ន្ទ→សុក្រ)<select onchange="S.settings.autoDate=this.value==='1';save();settingsChanged()"><option value="1" ${st.autoDate ? 'selected' : ''}>បើក</option><option value="0" ${!st.autoDate ? 'selected' : ''}>បិទ (ទុកចំណុច ....)</option></select></label>
-    <label class="f">បំពេញថ្ងៃខែក្នុងហត្ថលេខាគ្រូ<select onchange="S.settings.sigFillDate=this.value==='1';save();settingsChanged()"><option value="0" ${!st.sigFillDate ? 'selected' : ''}>ទុកចំណុច .... (សរសេរដោយដៃ)</option><option value="1" ${st.sigFillDate ? 'selected' : ''}>យកតាមកាលបរិច្ឆេទមេរៀន</option></select></label>
+    <div style="grid-column:1/-1;border-top:1px solid var(--line);padding-top:8px"><b style="color:var(--brand)">ថ្ងៃខែខាងក្រោម (ហត្ថលេខាគ្រូ)</b></div>
+    <label class="f">ចាប់ថ្ងៃខែខាងក្រោម<select onchange="S.settings.sigMode=this.value;save();settingsChanged();renderSettings()">${[['dots','ទុកចំណុច .... (សរសេរដោយដៃ)'],['lesson','តាមកាលបរិច្ឆេទមេរៀននីមួយៗ'],['today','ថ្ងៃនេះ (ថ្ងៃនាំចេញ)'],['fixed','ថ្ងៃខែដែលខ្ញុំជ្រើស']].map(([v, l]) => `<option value="${v}" ${(st.sigMode || (st.sigFillDate ? 'lesson' : 'dots')) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <label class="f">ថ្ងៃខែដែលជ្រើស (សម្រាប់ «ថ្ងៃខែដែលខ្ញុំជ្រើស»)<input type="date" value="${esc(st.sigDate || '')}" onchange="S.settings.sigDate=this.value;S.settings.sigMode='fixed';save();settingsChanged();renderSettings()"></label>
+    <label class="f">ទីកន្លែង (មុនថ្ងៃទី… ឧ. ព្រៃអារ)<input type="text" value="${esc(st.sigPlace || '')}" placeholder="ទុកទទេ = .............." onchange="S.settings.sigPlace=this.value.trim();save();settingsChanged()"></label>
+    <label class="f">ជួរចន្ទគតិ<select onchange="S.settings.sigLunarAuto=this.value==='1';save();settingsChanged()"><option value="1" ${st.sigLunarAuto !== false ? 'selected' : ''}>បំពេញឆ្នាំ ស័ក ព.ស. ស្វ័យប្រវត្តិ (ថ្ងៃ/ខែ ទុកចំណុច)</option><option value="0" ${st.sigLunarAuto === false ? 'selected' : ''}>ទុកចំណុចទាំងអស់</option></select></label>
+    <label class="f" style="grid-column:1/-1">ឬសរសេរជួរចន្ទគតិផ្ទាល់ (ប្រើជំនួសខាងលើ បើមិនទទេ)<input type="text" value="${esc(st.sigLunar || '')}" placeholder="ឧ. ថ្ងៃអង្គារ ១២កើត ខែមិគសិរ ឆ្នាំមមី អដ្ឋស័ក ព.ស.២៥៧០" onchange="S.settings.sigLunar=this.value;save();settingsChanged()"></label>
+    <div style="grid-column:1/-1" class="muted" id="sigPreview"></div>
+    <div style="grid-column:1/-1;border-top:1px solid var(--line);padding-top:8px"><b style="color:var(--brand)">ថ្នាក់ដែលបង្រៀន (លំនាំដើមពេល Upload)</b></div>
+    <label class="f">ថ្នាក់ទី${gradeSelect('', st.defGrade || '', "S.settings.defGrade=this.value;save()")}</label>
+    <label class="f">ថ្នាក់ (ក-ង)${sectionSelect('', st.defSection || '', "S.settings.defSection=this.value;save()")}</label>
     <label class="f">ពុម្ពអក្សរអត្ថបទ<input type="text" list="fontList" value="${esc(st.font)}" onchange="S.settings.font=this.value;save();settingsChanged()"></label>
     <label class="f">ពុម្ពអក្សរចំណងជើង<input type="text" list="fontList" value="${esc(st.headFont)}" onchange="S.settings.headFont=this.value;save();settingsChanged()"></label>
     ${f('size', 'ទំហំអក្សរ (pt)', 'number', 'min="9" max="16" step="0.5"')}
@@ -1773,7 +1805,9 @@ function renderSettings(){
 }
 function renderHfPreview(){ const el = $('hfPreview'); if(!el) return; const t = hfTeacher();
   el.innerHTML = `<div class="muted" style="margin-bottom:4px">មើលក្បាល និងជើងទំព័រ PDF / Word (យកពី «សាលាបឋមសិក្សា» និង «ឈ្មោះគ្រូបង្រៀន» ខាងលើ)</div><div style="border:1px solid var(--line);border-radius:10px;background:#fff;color:#333;padding:8px 14px;font-size:12.5px"><div style="display:flex;justify-content:space-between;border-bottom:1px solid #999;padding-bottom:3px"><span>${esc(hfSchool())}</span><span>${t ? 'គ្រូបង្រៀន៖ ' + esc(t) : '<i style="color:#b3261e">សូមបំពេញឈ្មោះគ្រូបង្រៀន</i>'}</span></div><div style="height:26px"></div><div style="text-align:center">ទំព័រ១</div></div>`; }
-function settingsChanged(){ renderHfPreview(); if(plSel) renderPlanEditor(); }
+function renderSigPreview(){ const el = $('sigPreview'); if(!el) return; const sp = sigParts({ dateIso: autoDate(S.curricula[0] || { rows: [] }, (lessonRows(S.curricula[0] || { rows: [] })[0]) || {}) || '' });
+  el.innerHTML = `មើល៖ <span style="color:var(--ink)">${esc(sp.lunar)}</span><br><span style="margin-left:36px;color:var(--ink)">${esc(sp.solar)}</span>`; }
+function settingsChanged(){ renderHfPreview(); renderSigPreview(); if(plSel) renderPlanEditor(); }
 function renderTplForm(){
   const cid = $('tplScope').value; const base = cid ? Object.assign({}, S.tpl, S.tplBy[cid] || {}) : S.tpl;
   const ov = cid ? (S.tplBy[cid] || {}) : {};
