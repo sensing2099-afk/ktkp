@@ -1,0 +1,13 @@
+{
+  "name": "KTKP • ប្រព័ន្ធបង្កើតកិច្ចតែងការបង្រៀន",
+  "short_name": "KTKP",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f1e6",
+  "theme_color": "#0f3d2e",
+  "lang": "km",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
