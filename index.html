@@ -1391,6 +1391,9 @@ function lessonType(c, row){
 function lessonTopic(row){ const t = String(row.content || ''); const m = t.match(/[៖:]\s*(.+)$/); return (m ? m[1] : t).replace(/^\(|\)$/g, '').trim(); }
 
 /* ================= SMART: Gemini AI ================= */
+const THAI_RE = /[\u0E00-\u0E7F]/;
+const THAI_FIX = { 'เติม': 'បំពេញ', 'ละ': 'មួយៗ', 'และ': 'និង', 'หรือ': 'ឬ', 'ครั้ง': 'ដង', 'คำ': 'ពាក្យ' };
+function fixThai(t){ for(const [a, b] of Object.entries(THAI_FIX)) t = t.split(a).join(b); return t.replace(/[\u0E00-\u0E7F]+/g, ''); }
 const AI_KEYS = ['objK','objS','objA','matT','matS','approach','s2t','s2c','s2s','s3t','s3c','s3s','s4t','s4c','s4s','s5t','s5c','s5s'];
 const IMG_CACHE = new Map();
 async function lessonPageImages(c, row, max = 2){
@@ -1432,7 +1435,7 @@ ${hasImg ? '- រូបភាពភ្ជាប់ខាងក្រោម គ�
    - s3c ត្រូវចាប់ផ្ដើមដោយ "**មេរៀនថ្មី៖ ${row.content}**" បន្ទាប់មកខ្លឹមសារមេរៀនលម្អិត (ពាក្យថ្មី និងន័យ ឧទាហរណ៍ សំណួរ ចម្លើយ ឬសេចក្ដីសន្និដ្ឋាន) ឱ្យត្រូវនឹងខ្លឹមសារមេរៀនពិត។ នេះជាផ្នែកសំខាន់បំផុត។
    - s4c ចាប់ផ្ដើមដោយ "__**ពង្រឹងចំណេះដឹង**__" ហើយមានសំណួរ/លំហាត់ពង្រឹង ២-៤ ជាក់លាក់។
    - s5c ចាប់ផ្ដើមដោយ "__**-កិច្ចការផ្ទះ**__" ហើយមានកិច្ចការផ្ទះជាក់លាក់ បន្ទាប់មក "__**-បណ្ដាំផ្ញើ**__" និងដំបូន្មានខ្លីមួយ។
-4. ប្រើ **...** សម្រាប់អក្សរដិត។ សរសេរខ្លីៗ ច្បាស់ ឱ្យសមនឹងសិស្សថ្នាក់ទី${toKh(c.grade)} ហើយកិច្ចតែងការទាំងមូលមិនគួរលើស ២ ទំព័រ A4។ មិនត្រូវប្រើ Markdown ផ្សេងទៀត ឬ bullet "*" ទេ។
+4. សរសេរតែអក្សរខ្មែរ និងលេខខ្មែរប៉ុណ្ណោះ — ហាមប្រើអក្សរថៃ ឬភាសាផ្សេង (Khmer script only, never Thai)។ ប្រើ **...** សម្រាប់អក្សរដិត។ សរសេរខ្លីៗ ច្បាស់ ឱ្យសមនឹងសិស្សថ្នាក់ទី${toKh(c.grade)} ហើយកិច្ចតែងការទាំងមូលមិនគួរលើស ២ ទំព័រ A4។ មិនត្រូវប្រើ Markdown ផ្សេងទៀត ឬ bullet "*" ទេ។
 5. ឆ្លើយជា JSON តែប៉ុណ្ណោះ ដែលមាន key ដូចនេះ៖ ${JSON.stringify(ex)}`;
 }
 /* ---- Gemini core: key cleaning, clear Khmer errors, model fallback ---- */
@@ -1572,7 +1575,9 @@ async function aiGenerate(c, row){
     txt = txt.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
     const s = txt.indexOf('{'), e = txt.lastIndexOf('}');
     try{ data = JSON.parse(txt.slice(s, e + 1)); }catch(err){ data = null; }
+    if(data && tryNo === 0 && THAI_RE.test(JSON.stringify(data))) data = null; // Thai leaked in: ask once more
   }
+  if(data) for(const k of Object.keys(data)) if(typeof data[k] === 'string') data[k] = fixThai(data[k]);
   if(!data) throw new Error('ចម្លើយ AI មិនពេញលេញ' + (lastFinish ? ' (' + lastFinish + ')' : '') + ' — សូមចុចម្ដងទៀត');
   const o = S.plans[row.id] = S.plans[row.id] || {};
   for(const k of AI_KEYS){ let v = data[k]; if(Array.isArray(v)) v = v.join('\n'); if(typeof v === 'string' && v.trim()) o[k] = v.replace(/\\n/g, '\n').replace(/^\s*\*\s+/gm, '-').trim(); }
