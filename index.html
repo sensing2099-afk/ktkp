@@ -275,6 +275,10 @@ input:focus,select:focus,textarea:focus{border-color:var(--brand);box-shadow:0 0
 .side button.nav .s{display:none}
 .pdfTblWrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
 #pvSheet .sheetBox{overflow:hidden}
+.readbox{margin-top:10px;border:1px dashed color-mix(in srgb,var(--brand) 45%,transparent);background:var(--soft);border-radius:12px;padding:10px}
+.readbox>.row b{color:var(--brand)}
+.readbox .g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+@media(max-width:900px){.readbox .g2{grid-template-columns:1fr}}
 .lp>*,.dgrid>*,.grid2>*,.kpis>*{min-width:0}
 .pvwrap{overflow:auto}
 @media(max-width:1100px) and (min-width:901px){
@@ -854,6 +858,29 @@ function pageRange(c, row){
   if(end - p > 6) end = p + 2;
   return [p, end];
 }
+/* ---- reading lessons (អំណាន): word study + questions ---- */
+const READ_FIELDS = [
+  ['rdHard',   'ពាក្យពិបាក',     'ឧ. ព្រឹទ្ធាចារ្យ, ឧស្សាហ៍, ប្រុងប្រយ័ត្ន', false],
+  ['rdExplain','ពន្យល់ពាក្យ',     'ឧ. -ឧស្សាហ៍ ៖ ខំប្រឹងធ្វើជាប្រចាំ មិនខ្ជិល', true],
+  ['rdAnt',    'ពាក្យផ្ទុយ',      'ឧ. -ឧស្សាហ៍ ≠ ខ្ជិលច្រអូស', true],
+  ['rdSyn',    'ពាក្យន័យដូច',    'ឧ. -ស្រស់ស្អាត = ល្អ ប្រិមប្រិយ', true],
+  ['rdHomo',   'ពាក្យសូរដូច',    'ឧ. -កាត់ (កាត់ក្រដាស) / កាត (កាតគ្រូ)', true],
+  ['rdQ',      'សំណួរ',          'ឧ. ១. តើយ៉ារីធ្វើអ្វីខ្លះ? → យ៉ារីមើលថែប្អូន...', true],
+];
+const READ_KEYS = READ_FIELDS.map(f => f[0]);
+function isReadLesson(c, row){ const t = lessonType(c, row); return t === 'read' || t === 'poem'; }
+function readBlock(c, row, o){
+  const has = READ_KEYS.some(k => (o[k] || '').trim());
+  if(!has && !(isReadLesson(c, row) && S.settings.readDots !== false)) return '';
+  const out = [];
+  READ_FIELDS.forEach(([k, label, , multi], i) => {
+    const v = (o[k] || '').trim();
+    if(!v && has) return; // when some parts are filled, skip the empty ones
+    if(!multi) out.push(`__**${toKh(i + 1)}. ${label}**__៖ ${v || '.................................................'}`);
+    else { out.push(`__**${toKh(i + 1)}. ${label}**__`); out.push(v || '-...............................................'); }
+  });
+  return out.join('\n');
+}
 function buildPlan(c, row){
   const T = tplFor(c.id, row); const o = S.plans[row.id] || {};
   const val = k => (o[k] !== undefined ? o[k] : T[k]);
@@ -874,6 +901,7 @@ function buildPlan(c, row){
   };
   for(const k of ['objK','objS','objA','matT','matS','approach']) P[k] = sub(val(k));
   P.steps = [1,2,3,4,5].map(n => ({ t: sub(val('s' + n + 't')), c: sub(val('s' + n + 'c')), s: sub(val('s' + n + 's')) }));
+  const rb = readBlock(c, row, o); if(rb) P.steps[2].c += '\n' + rb;
   if(o.extra3) P.steps[2].c += '\n' + o.extra3;
   return P;
 }
@@ -1015,11 +1043,29 @@ function renderPlanEditor(){
   <div class="ed-sec"><b>៣. ដំណើរការបង្រៀន និងរៀន</b>`;
   for(let n = 1; n <= 5; n++){
     h += `<div class="stepbox"><b class="muted">${STEP_NAMES[n - 1]}</b><div class="g3">${fld('s' + n + 't', 'សកម្មភាពគ្រូ', raw('s' + n + 't'), 1)}${fld('s' + n + 'c', 'ខ្លឹមសារមេរៀន', raw('s' + n + 'c'), 1)}${fld('s' + n + 's', 'សកម្មភាពសិស្ស', raw('s' + n + 's'), 1)}</div>
-    ${n === 3 ? fld('extra3', 'ខ្លឹមសារបន្ថែមជំហានទី៣ (ឧ. អត្ថបទទាញពី PDF)', o.extra3 || '', 1) : ''}</div>`;
+    ${n === 3 ? readPanel(c, r, o) + fld('extra3', 'ខ្លឹមសារបន្ថែមជំហានទី៣ (ឧ. អត្ថបទទាញពី PDF)', o.extra3 || '', 1) : ''}</div>`;
   }
   h += `</div><div class="row" style="margin-top:10px;justify-content:space-between"><button class="btn sm bad" onclick="planResetAll()">លុបការកែទាំងអស់សម្រាប់មេរៀននេះ</button><button class="btn sm" onclick="copyToTpl()">យកការកែនេះធ្វើជាលំនាំមុខវិជ្ជា</button></div>`;
   el.innerHTML = h;
   renderPreview();
+}
+function readPanel(c, r, o){
+  const isR = isReadLesson(c, r);
+  const anyR = READ_KEYS.some(k => o[k] !== undefined);
+  if(!isR && !anyR) return `<div style="margin-top:8px"><button class="btn sm" type="button" onclick="showReadPanel()">📖 បន្ថែមផ្នែកសិក្សាពាក្យ (ពាក្យពិបាក ពន្យល់ពាក្យ ពាក្យផ្ទុយ...)</button></div>`;
+  const ta = (k, label, ph) => `<label class="f">${label}${(o[k] || '').trim() ? `<a href="#" class="pill w" onclick="event.preventDefault();planReset('${k}')" title="លុប">✕</a>` : ''}<textarea data-k="${k}" oninput="planEdit(this)" placeholder="${esc(ph)}" rows="${Math.max(2, String(o[k] || '').split('\n').length)}">${esc(o[k] || '')}</textarea></label>`;
+  return `<div class="readbox"><div class="row" style="justify-content:space-between;margin-bottom:6px"><b>📖 សិក្សាពាក្យ និងសំណួរ (អំណាន)</b>
+    <span class="row" style="gap:6px"><button class="btn sm acc" type="button" id="aiReadBtn" onclick="aiReadCurrent()">🤖 AI បំពេញផ្នែកនេះ</button></span></div>
+    <div class="g2">${READ_FIELDS.map(([k, label, ph]) => ta(k, label, ph)).join('')}</div>
+    <div class="muted" style="margin-top:4px">ផ្នែកនេះបង្ហាញក្នុង «ខ្លឹមសារមេរៀន» ជំហានទី៣ ។ ផ្នែកទទេ បង្ហាញជាចំណុច .... សម្រាប់សរសេរដោយដៃ។</div></div>`;
+}
+function showReadPanel(){ const [c, r] = curAndRow(); if(!r) return; S.plans[r.id] = S.plans[r.id] || {}; S.plans[r.id].rdHard = S.plans[r.id].rdHard || ' '; save(); renderPlanEditor(); }
+async function aiReadCurrent(){
+  const [c, r] = curAndRow(); if(!r) return;
+  const btn = $('aiReadBtn'); if(btn){ btn.disabled = true; btn.textContent = '⏳ AI កំពុងសរសេរ...'; }
+  try{ await aiGenerate(c, r, { onlyRead: true }); toast('AI បានបំពេញផ្នែកសិក្សាពាក្យ និងសំណួរ'); }
+  catch(e){ toast('AI៖ ' + e.message, 6000); }
+  renderPlanEditor(); renderLessonList();
 }
 let pvT;
 function planEdit(inp){
@@ -1375,9 +1421,9 @@ const TYPE_TPL = {
     objA:'សិស្សយកតម្លៃអប់រំពីអត្ថបទ «{topic}» ទៅអនុវត្តក្នុងជីវភាពប្រចាំថ្ងៃ។',
     matT:'រូបភាពក្នុងសៀវភៅទំព័រ {page} ប័ណ្ណពាក្យថ្មី និងកិច្ចតែងការបង្រៀន', matS:'សៀវភៅភាសាខ្មែរ សៀវភៅសរសេរ ប៊ិក',
     s2t:'-ឱ្យសិស្សអានអត្ថបទចាស់ ២-៣នាក់\n-សួរខ្លឹមសារមេរៀនចាស់\n-បង្ហាញរូបភាព ហើយសួរភ្ជាប់មេរៀនថ្មី', s2s:'-អានអត្ថបទ\n-ឆ្លើយសំណួរ\n-សង្កេតរូបភាព និងឆ្លើយ',
-    s3t:'-ឱ្យសិស្សមើលរូបភាព ហើយទស្សន៍ទាយខ្លឹមសារ\n-អានគំរូមួយដង\n-ពន្យល់ពាក្យថ្មី/ពាក្យពិបាក\n-ឱ្យសិស្សអានជាក្រុម និងម្នាក់ៗ\n-សួរសំណួរយល់ន័យ\n-សង្ខេបខ្លឹមសារ និងតម្លៃអប់រំ',
-    s3c:'**មេរៀនថ្មី៖ {title}**\n-ទស្សន៍ទាយខ្លឹមសារតាមរូបភាព\n-អានគំរូ\n-ពាក្យថ្មី៖ ..........................\n-អានតាមក្រុម និងម្នាក់ៗ\n-សំណួរយល់ន័យ\n-ខ្លឹមសារសង្ខេប និងតម្លៃអប់រំ',
-    s3s:'-សង្កេតរូបភាព និងទស្សន៍ទាយ\n-ស្ដាប់គ្រូអានគំរូ\n-អាន និងពន្យល់ពាក្យថ្មី\n-អានតាមក្រុម និងម្នាក់ៗ\n-ឆ្លើយសំណួរ\n-រកតម្លៃអប់រំ',
+    s3t:'-ឱ្យសិស្សមើលរូបភាព ហើយទស្សន៍ទាយខ្លឹមសារ\n-អានគំរូមួយដង\n-សរសេរពាក្យពិបាកលើក្ដារខៀន ឱ្យសិស្សអាន\n-ពន្យល់ពាក្យថ្មី\n-ណែនាំពាក្យផ្ទុយ ពាក្យន័យដូច ពាក្យសូរដូច\n-ឱ្យសិស្សអានជាក្រុម និងម្នាក់ៗ\n-សួរសំណួរយល់ន័យ\n-សង្ខេបខ្លឹមសារ និងតម្លៃអប់រំ',
+    s3c:'**មេរៀនថ្មី៖ {title}**',
+    s3s:'-សង្កេតរូបភាព និងទស្សន៍ទាយ\n-ស្ដាប់គ្រូអានគំរូ\n-អានពាក្យពិបាក\n-ស្ដាប់ និងកត់ន័យពាក្យ\n-រកពាក្យផ្ទុយ ន័យដូច សូរដូច\n-អានតាមក្រុម និងម្នាក់ៗ\n-ឆ្លើយសំណួរ\n-រកតម្លៃអប់រំ',
     s4t:'-ឱ្យសិស្សអានអត្ថបទឡើងវិញ\n-សួរសំណួរខ្លឹមសារសំខាន់ៗ', s4c:'__**ពង្រឹងចំណេះដឹង**__\n-អានអត្ថបទឡើងវិញ\n-តើអត្ថបទនេះនិយាយពីអ្វី?\n-តើប្អូនបានរៀនអ្វីខ្លះពីអត្ថបទនេះ?', s4s:'-អានឡើងវិញ\n-ឆ្លើយសំណួរ',
     s5c:S5_HOME('-អានអត្ថបទ «{topic}» ឡើងវិញ\n-សរសេរពាក្យថ្មី ៥ពាក្យ')
   },
@@ -1606,9 +1652,10 @@ async function lessonPageImages(c, row, max = 2){
     IMG_CACHE.set(ck, out); return out;
   }catch(e){ console.warn(e); return []; }
 }
-function aiPrompt(c, row, hasImg){
+function aiPrompt(c, row, hasImg, opts = {}){
   const P = buildPlan(c, row);
-  const ex = {}; for(const k of AI_KEYS) ex[k] = '...';
+  const keys = aiKeysFor(c, row, opts); const ex = {}; for(const k of keys) ex[k] = '...';
+  const rd = keys.includes('rdHard');
   return `អ្នកជាគ្រូបង្រៀនបឋមសិក្សាកម្ពុជាដែលមានបទពិសោធន៍ និងជាអ្នកបណ្ដុះបណ្ដាលគ្រូ។ សូមសរសេរខ្លឹមសារកិច្ចតែងការបង្រៀន (Lesson plan) ជាភាសាខ្មែរ តាមវិធីសាស្ត្រសិស្សមជ្ឈមណ្ឌល និង ៥ ជំហាន របស់ក្រសួងអប់រំ យុវជន និងកីឡា សម្រាប់មេរៀនខាងក្រោម៖
 
 - មុខវិជ្ជា៖ ${c.subject}
@@ -1628,7 +1675,15 @@ ${hasImg ? '- រូបភាពភ្ជាប់ខាងក្រោម គ�
    - s4c ចាប់ផ្ដើមដោយ "__**ពង្រឹងចំណេះដឹង**__" ហើយមានសំណួរ/លំហាត់ពង្រឹង ២-៤ ជាក់លាក់។
    - s5c ចាប់ផ្ដើមដោយ "__**-កិច្ចការផ្ទះ**__" ហើយមានកិច្ចការផ្ទះជាក់លាក់ បន្ទាប់មក "__**-បណ្ដាំផ្ញើ**__" និងដំបូន្មានខ្លីមួយ។
 4. សរសេរតែអក្សរខ្មែរ និងលេខខ្មែរប៉ុណ្ណោះ — ហាមប្រើអក្សរថៃ ឬភាសាផ្សេង (Khmer script only, never Thai)។ ប្រើ **...** សម្រាប់អក្សរដិត។ សរសេរខ្លីៗ ច្បាស់ ឱ្យសមនឹងសិស្សថ្នាក់ទី${toKh(c.grade)} ហើយកិច្ចតែងការទាំងមូលមិនគួរលើស ២ ទំព័រ A4។ មិនត្រូវប្រើ Markdown ផ្សេងទៀត ឬ bullet "*" ទេ។
-5. ឆ្លើយជា JSON តែប៉ុណ្ណោះ ដែលមាន key ដូចនេះ៖ ${JSON.stringify(ex)}`;
+${rd ? `6. នេះជាមេរៀនអំណាន៖ ត្រូវសិក្សាពាក្យពីអត្ថបទពិត${hasImg ? 'ក្នុងរូបភាពទំព័រសៀវភៅ' : ''}៖
+   - rdHard = ពាក្យពិបាក ៥-៨ ពាក្យ ពីអត្ថបទ (បំបែកដោយសញ្ញាក្បៀស ក្នុងមួយជួរ)
+   - rdExplain = ពន្យល់ពាក្យ ៤-៦ ពាក្យ មួយជួរមួយពាក្យ ទម្រង់ "-ពាក្យ ៖ ន័យខ្លី ងាយយល់សម្រាប់សិស្ស"
+   - rdAnt = ពាក្យផ្ទុយ ៣-៥ គូ ទម្រង់ "-ពាក្យ ≠ ពាក្យផ្ទុយ"
+   - rdSyn = ពាក្យន័យដូច ៣-៥ គូ ទម្រង់ "-ពាក្យ = ពាក្យន័យដូច"
+   - rdHomo = ពាក្យសូរដូច ២-៤ ក្រុម ទម្រង់ "-ពាក្យទី១ (ន័យ/ឧទាហរណ៍) / ពាក្យទី២ (ន័យ/ឧទាហរណ៍)" ដែលបញ្ចេញសំឡេងដូចគ្នា តែសរសេរ និងន័យខុសគ្នា
+   - rdQ = សំណួរយល់ន័យ ៤-៦ ពីអត្ថបទ មានចម្លើយ ទម្រង់ "១. សំណួរ? → ចម្លើយ"
+   ${opts.onlyRead ? '' : '- ក្នុងករណីនេះ s3c សរសេរតែ "**មេរៀនថ្មី៖ ...**" និងខ្លឹមសារសង្ខេប/តម្លៃអប់រំ ១-២ ជួរប៉ុណ្ណោះ (ពាក្យ និងសំណួរ ដាក់ក្នុង rd... កុំសរសេរស្ទួន)។'}
+` : ''}${opts.onlyRead ? 'សូមសរសេរតែ key rd... ខាងលើប៉ុណ្ណោះ។\n' : ''}5. ឆ្លើយជា JSON តែប៉ុណ្ណោះ ដែលមាន key ដូចនេះ៖ ${JSON.stringify(ex)}`;
 }
 /* ---- Gemini core: key cleaning, clear Khmer errors, model fallback ---- */
 const GM_BASE = 'https://generativelanguage.googleapis.com/v1beta/';
@@ -1752,11 +1807,13 @@ async function testGeminiKey(){
   renderAiState();
   out.style.color = good ? '#2e7d4f' : '#b3261e'; out.innerHTML = lines.map(esc).join('<br>');
 }
-async function aiGenerate(c, row){
+function aiKeysFor(c, row, opts = {}){ if(opts.onlyRead) return READ_KEYS.slice(); return isReadLesson(c, row) ? AI_KEYS.concat(READ_KEYS) : AI_KEYS; }
+async function aiGenerate(c, row, opts = {}){
   if(aiMode() === 'none') throw new Error('មិនទាន់មាន API Key — សូមបញ្ចូល Key នៅទំព័រ «ការកំណត់»');
   const imgs = S.settings.aiUsePdf !== false ? await lessonPageImages(c, row) : [];
-  const parts = [{ text: aiPrompt(c, row, imgs.length > 0) }, ...imgs.map(b => ({ inline_data: { mime_type: 'image/jpeg', data: b } }))];
-  const schema = { type: 'OBJECT', properties: Object.fromEntries(AI_KEYS.map(k => [k, { type: 'STRING' }])), required: AI_KEYS };
+  const keys = aiKeysFor(c, row, opts);
+  const parts = [{ text: aiPrompt(c, row, imgs.length > 0, opts) }, ...imgs.map(b => ({ inline_data: { mime_type: 'image/jpeg', data: b } }))];
+  const schema = { type: 'OBJECT', properties: Object.fromEntries(keys.map(k => [k, { type: 'STRING' }])), required: keys };
   let data = null, lastFinish = '';
   for(let tryNo = 0; tryNo < 2 && !data; tryNo++){
     const j = await gmGenerate({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.5, maxOutputTokens: 8192, responseMimeType: 'application/json', responseSchema: schema } });
@@ -1772,8 +1829,9 @@ async function aiGenerate(c, row){
   if(data) for(const k of Object.keys(data)) if(typeof data[k] === 'string') data[k] = fixThai(data[k]);
   if(!data) throw new Error('ចម្លើយ AI មិនពេញលេញ' + (lastFinish ? ' (' + lastFinish + ')' : '') + ' — សូមចុចម្ដងទៀត');
   const o = S.plans[row.id] = S.plans[row.id] || {};
-  for(const k of AI_KEYS){ let v = data[k]; if(Array.isArray(v)) v = v.join('\n'); if(typeof v === 'string' && v.trim()) o[k] = v.replace(/\\n/g, '\n').replace(/^\s*\*\s+/gm, '-').trim(); }
-  o._ai = new Date().toISOString().slice(0, 16).replace('T', ' ') + (imgs.length ? ' • PDF' : '');
+  for(const k of keys){ let v = data[k]; if(Array.isArray(v)) v = v.join('\n'); if(typeof v === 'string' && v.trim()) o[k] = v.replace(/\\n/g, '\n').replace(/^\s*\*\s+/gm, '-').trim(); }
+  if(!opts.onlyRead) o._ai = new Date().toISOString().slice(0, 16).replace('T', ' ') + (imgs.length ? ' • PDF' : '');
+  else if(!o._ai) o._ai = new Date().toISOString().slice(0, 16).replace('T', ' ') + ' • អំណាន';
   save(); return imgs.length;
 }
 async function aiCurrent(){
@@ -1856,6 +1914,7 @@ function renderSettings(){
     ${f('size', 'ទំហំអក្សរ (pt)', 'number', 'min="9" max="16" step="0.5"')}
     <div style="grid-column:1/-1" id="hfPreview"></div>
     <label class="f">ក្បាលទំព័រ (សាលា + ឈ្មោះគ្រូ) និងលេខទំព័រ ក្នុង PDF / Word<select onchange="S.settings.hf=this.value==='1';save()"><option value="1" ${st.hf !== false ? 'selected' : ''}>បង្ហាញ</option><option value="0" ${st.hf === false ? 'selected' : ''}>មិនបង្ហាញ</option></select></label>
+    <label class="f">មេរៀនអំណាន៖ ផ្នែកសិក្សាពាក្យដែលទទេ<select onchange="S.settings.readDots=this.value==='1';save();settingsChanged()"><option value="1" ${st.readDots !== false ? 'selected' : ''}>បង្ហាញជាចំណុច .... (សរសេរដោយដៃ)</option><option value="0" ${st.readDots === false ? 'selected' : ''}>មិនបង្ហាញ</option></select></label>
     <label class="f">លំនាំតាមប្រភេទមេរៀន (អំណាន សំណេរ វេយ្យាករណ៍ គណិត...)<select onchange="S.settings.smart=this.value==='1';save();settingsChanged()"><option value="1" ${st.smart !== false ? 'selected' : ''}>បើក (ណែនាំ)</option><option value="0" ${st.smart === false ? 'selected' : ''}>បិទ (ប្រើលំនាំរួមតែមួយ)</option></select></label>
     <div style="grid-column:1/-1;border-top:1px solid var(--line);padding-top:8px"><b style="color:var(--brand)">🤖 AI (Google Gemini)</b> <span class="muted">— យក API Key ឥតគិតថ្លៃពី aistudio.google.com/apikey • Key រក្សាទុកតែក្នុង browser នេះ</span><br><span class="muted">${SERVER_AI ? '✔ Server សាលាមាន Key រួចហើយ — អាចទុកប្រអប់ខាងក្រោមទទេ ហើយប្រើបានភ្លាម។ បើដាក់ Key ផ្ទាល់ខ្លួន នឹងប្រើ Key របស់អ្នកជំនួស។' : 'Server សាលាមិនទាន់មាន Key — សូមដាក់ Key ផ្ទាល់ខ្លួន។'}</span></div>
     <label class="f">Gemini API Key<span class="row" style="flex-wrap:nowrap;gap:4px"><input type="text" id="gmKey" autocomplete="off" autocorrect="off" spellcheck="false" name="gm-key-${Date.now()}" style="-webkit-text-security:disc;font-family:monospace" value="${esc(st.geminiKey || '')}" placeholder="បិទភ្ជាប់ Key ទីនេះ (AIza...)" oninput="S.settings.geminiKey=cleanKey(this.value);save();renderAiState()"><button class="btn sm" type="button" onclick="const i=$('gmKey');i.style.webkitTextSecurity=i.style.webkitTextSecurity==='none'?'disc':'none'">👁</button><button class="btn sm ok" type="button" onclick="testGeminiKey()">សាកល្បង</button><button class="btn sm bad" type="button" title="លុប Key ផ្ទាល់ខ្លួន" onclick="S.settings.geminiKey='';BAD_KEY='';save();$('gmKey').value='';renderAiState();toast('បានលុប Key ផ្ទាល់ខ្លួន')">លុប</button></span><span id="gmTest" style="font-size:12.5px"></span></label>
