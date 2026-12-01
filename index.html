@@ -465,7 +465,7 @@ const STEP_NAMES = ['ជំហានទី១','ជំហានទី២','ជ�
 const DEFAULT_SET = {
   office:'', cluster:'', school:'សាលាបឋមសិក្សា ព្រៃអា', teacherTitle:'អ្នកគ្រូ', teacher:'',
   principal:'នាយិកាសាលា', yearStart: 2026, autoDate: true, font:'Khmer OS Siemreap', headFont:'Khmer OS Muol Light', size: 12,
-  sigFillDate: false, smart: true, geminiKey: '', geminiModel: 'gemini-2.5-flash', aiUsePdf: true, theme: 'light', aiParallel: 3
+  sigFillDate: false, smart: true, geminiKey: '', geminiModel: 'gemini-3.5-flash-lite', aiUsePdf: true, theme: 'light', aiParallel: 3
 };
 
 /* ================= state ================= */
@@ -1437,7 +1437,8 @@ ${hasImg ? '- រូបភាពភ្ជាប់ខាងក្រោម គ�
 }
 /* ---- Gemini core: key cleaning, clear Khmer errors, model fallback ---- */
 const GM_BASE = 'https://generativelanguage.googleapis.com/v1beta/';
-const GM_FALLBACK = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest', 'gemini-2.5-flash-lite'];
+const GM_DEFAULT = 'gemini-3.5-flash-lite';
+const GM_FALLBACK = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash', 'gemini-flash-latest', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
 function cleanKey(k){ return String(k || '').replace(/[\s​‌‍﻿"'`]/g, '').replace(/^key=/i, ''); }
 function getKey(){
   const k = cleanKey(S.settings.geminiKey);
@@ -1449,7 +1450,7 @@ function gmError(status, j, model){
   const e = (j && j.error) || {}; const msg = e.message || ''; const reason = JSON.stringify(e.details || '') + ' ' + (e.status || '');
   if(/API_KEY_INVALID|API key not valid|API key expired/i.test(msg + reason)) return 'API Key មិនត្រឹមត្រូវ ឬផុតកំណត់ — សូមបង្កើត Key ថ្មីនៅ aistudio.google.com/apikey ហើយចម្លងទាំងមូល (Copy) មកដាក់ម្ដងទៀត';
   if(status === 403 || /PERMISSION_DENIED|SERVICE_DISABLED|has not been used|blocked/i.test(msg + reason)) return 'Key នេះគ្មានសិទ្ធិប្រើ Gemini API (403) — សូមបង្កើត Key ពី Google AI Studio (aistudio.google.com/apikey) មិនមែនពី Google Cloud ផ្សេងទៀតទេ';
-  if(status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(msg + reason)) return `អស់កូតាប្រើប្រាស់ឥតគិតថ្លៃ (429) សម្រាប់ម៉ូដែល ${model} — សូមរង់ចាំ ១ នាទី ឬប្ដូរម៉ូដែលទៅ gemini-2.5-flash / gemini-2.0-flash (gemini-2.5-pro មិនមានកម្រិតឥតគិតថ្លៃទេ)`;
+  if(status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(msg + reason)) return `អស់កូតាប្រើប្រាស់ឥតគិតថ្លៃ (429) សម្រាប់ម៉ូដែល ${model} — សូមរង់ចាំ ១ នាទី ឬប្ដូរម៉ូដែលទៅ gemini-3.5-flash-lite`;
   if(status === 404 || /not found|is not supported/i.test(msg)) return `រកមិនឃើញម៉ូដែល «${model}» (404)`;
   if(/location is not supported|User location/i.test(msg)) return 'Gemini API មិនទាន់អនុញ្ញាតពីទីតាំងនេះ — សូមប្រើ VPN ឬបណ្ដាញផ្សេង';
   if(status === 400) return 'សំណើមិនត្រឹមត្រូវ (400)៖ ' + msg;
@@ -1474,16 +1475,21 @@ function retryDelayMs(j, def){ try{ const d = ((j && j.error && j.error.details)
 function bodyForModel(body, model){
   const b = JSON.parse(JSON.stringify(body)); b.generationConfig = b.generationConfig || {};
   // turn off "thinking" on 2.5 flash models: 3-5x faster and no truncated answers
-  if(/2\.5-flash/.test(model) && !b._noThink) b.generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  if(!b._noThink){
+    if(/2\.5-flash/.test(model)) b.generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    else if(/lite/.test(model)) b.generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+    else if(/gemini-3|latest/.test(model)) b.generationConfig.thinkingConfig = { thinkingLevel: 'low' };
+  }
   delete b._noThink; return b;
 }
 async function gmGenerate(body){
-  const first = (S.settings.geminiModel || 'gemini-2.5-flash').trim().replace(/^models\//, '');
+  let first = (S.settings.geminiModel || GM_DEFAULT).trim().replace(/^models\//, '');
+  if(/^gemini-(1|2)\./.test(first)){ first = GM_DEFAULT; S.settings.geminiModel = first; save(); } // retired models
   const models = [first, ...GM_FALLBACK.filter(m => m !== first)];
   let lastErr;
   for(const model of models){
-    let noThink = false, noSchema = false;
-    for(let attempt = 0; attempt < 4; attempt++){
+    let noThink = false, noSchema = false, busy = 0;
+    for(let attempt = 0; attempt < 5; attempt++){
       const send = bodyForModel(Object.assign({}, body, { _noThink: noThink }), model);
       if(noSchema && send.generationConfig) delete send.generationConfig.responseSchema;
       let r;
@@ -1495,7 +1501,7 @@ async function gmGenerate(body){
         return j;
       }
       const msg = (j && j.error && j.error.message) || '';
-      if(res.status === 400 && /thinking/i.test(msg) && !noThink){ noThink = true; continue; }
+      if(res.status === 400 && (/thinking/i.test(msg) || /invalid argument/i.test(msg)) && !noThink){ noThink = true; continue; }
       if(res.status === 400 && /schema|response_schema|responseSchema/i.test(msg) && !noSchema){ noSchema = true; continue; }
       const err = gmError(res.status, j, model);
       if(/API Key មិនត្រឹមត្រូវ|Key នេះគ្មានសិទ្ធិ/.test(err) && aiMode() === 'key' && SERVER_AI){
@@ -1505,9 +1511,13 @@ async function gmGenerate(body){
       }
       if(/API Key មិនត្រឹមត្រូវ|Key នេះគ្មានសិទ្ធិ/.test(err) && aiMode() === 'server') throw new Error('Key សាលា (GEMINI_API_KEY ក្នុង Vercel) មិនត្រឹមត្រូវ — សូមដាក់ Key ថ្មីក្នុង Vercel → Settings → Environment Variables ហើយ Redeploy');
       // temporary: overloaded / timeout / per-minute limit -> wait and retry
-      if([500, 502, 503, 504].includes(res.status) || !j){ lastErr = res.status === 504 ? 'server អស់ពេលរង់ចាំ (504)' : err; await sleep(2500 * (attempt + 1)); continue; }
+      if([500, 502, 503, 504].includes(res.status) || !j){
+        lastErr = res.status === 504 ? 'server អស់ពេលរង់ចាំ (504)' : res.status === 503 ? `ម៉ូដែល ${model} មានអ្នកប្រើច្រើនពេក (503)` : err;
+        if(++busy >= 2) break; // busy model: move on to the next model quickly
+        await sleep(1500); continue;
+      }
       if(res.status === 429 && !/limit: 0|PerDay|per day/i.test(JSON.stringify(j || {})) && attempt < 3){ lastErr = err; await sleep(retryDelayMs(j, 8000 * (attempt + 1))); continue; }
-      if(res.status === 404 || res.status === 429 || (res.status === 400 && /model/i.test(msg))){ lastErr = err; break; } // try next model
+      if(res.status === 404 || res.status === 429 || (res.status === 400 && /model/i.test(msg))){ lastErr = err; break; } // try next model (e.g. retired)
       throw new Error(err); // key / permission problems: stop
     }
   }
@@ -1523,7 +1533,7 @@ async function testGeminiKey(){
       const r = await fetch(apiUrl() + '?test=1'); const j = await r.json();
       if(!j.hasKey) lines.push('⚪ Key សាលា៖ មិនទាន់មាន (Vercel → Settings → Environment Variables → GEMINI_API_KEY → Redeploy)');
       else if(j.keyOk){ lines.push('🟢 Key សាលា៖ ត្រឹមត្រូវ'); SERVER_AI = true; good = true; }
-      else { lines.push(`🔴 Key សាលា៖ មិនត្រឹមត្រូវ (${j.status || '-'}) — ${j.keyStart ? 'Key ចាប់ផ្ដើមដោយ «' + j.keyStart + '…» ប្រវែង ' + j.keyLen + ' តួ (Key ត្រឹមត្រូវចាប់ផ្ដើម AIza និងមាន ៣៩ តួ)' : ''} ${gmError(j.status, { error: { message: j.message } }, '-')}`); SERVER_AI = false; }
+      else { lines.push(`🔴 Key សាលា៖ មិនត្រឹមត្រូវ (${j.status || '-'}) — ${j.keyStart ? 'Key ចាប់ផ្ដើមដោយ «' + j.keyStart + '…» ប្រវែង ' + j.keyLen + ' តួ (Key ត្រឹមត្រូវចាប់ផ្ដើមដោយ «AIza» ឬ «AQ.»)' : ''} ${gmError(j.status, { error: { message: j.message } }, '-')}`); SERVER_AI = false; }
     }catch(e){ lines.push('⚪ Key សាលា៖ មិនអាចពិនិត្យបាន (' + e.message + ')'); }
   }
   // 2) personal key
@@ -1640,7 +1650,7 @@ function renderSettings(){
     <label class="f">លំនាំតាមប្រភេទមេរៀន (អំណាន សំណេរ វេយ្យាករណ៍ គណិត...)<select onchange="S.settings.smart=this.value==='1';save();settingsChanged()"><option value="1" ${st.smart !== false ? 'selected' : ''}>បើក (ណែនាំ)</option><option value="0" ${st.smart === false ? 'selected' : ''}>បិទ (ប្រើលំនាំរួមតែមួយ)</option></select></label>
     <div style="grid-column:1/-1;border-top:1px solid var(--line);padding-top:8px"><b style="color:var(--brand)">🤖 AI (Google Gemini)</b> <span class="muted">— យក API Key ឥតគិតថ្លៃពី aistudio.google.com/apikey • Key រក្សាទុកតែក្នុង browser នេះ</span><br><span class="muted">${SERVER_AI ? '✔ Server សាលាមាន Key រួចហើយ — អាចទុកប្រអប់ខាងក្រោមទទេ ហើយប្រើបានភ្លាម។ បើដាក់ Key ផ្ទាល់ខ្លួន នឹងប្រើ Key របស់អ្នកជំនួស។' : 'Server សាលាមិនទាន់មាន Key — សូមដាក់ Key ផ្ទាល់ខ្លួន។'}</span></div>
     <label class="f">Gemini API Key<span class="row" style="flex-wrap:nowrap;gap:4px"><input type="text" id="gmKey" autocomplete="off" autocorrect="off" spellcheck="false" name="gm-key-${Date.now()}" style="-webkit-text-security:disc;font-family:monospace" value="${esc(st.geminiKey || '')}" placeholder="បិទភ្ជាប់ Key ទីនេះ (AIza...)" oninput="S.settings.geminiKey=cleanKey(this.value);save();renderAiState()"><button class="btn sm" type="button" onclick="const i=$('gmKey');i.style.webkitTextSecurity=i.style.webkitTextSecurity==='none'?'disc':'none'">👁</button><button class="btn sm ok" type="button" onclick="testGeminiKey()">សាកល្បង</button><button class="btn sm bad" type="button" title="លុប Key ផ្ទាល់ខ្លួន" onclick="S.settings.geminiKey='';BAD_KEY='';save();$('gmKey').value='';renderAiState();toast('បានលុប Key ផ្ទាល់ខ្លួន')">លុប</button></span><span id="gmTest" style="font-size:12.5px"></span></label>
-    <label class="f">ម៉ូដែល<input type="text" id="gmModel" list="gmList" value="${esc(st.geminiModel || 'gemini-2.5-flash')}" oninput="S.settings.geminiModel=this.value.trim();save()"><datalist id="gmList"><option value="gemini-2.5-flash"><option value="gemini-2.5-pro"><option value="gemini-2.5-flash-lite"></datalist></label>
+    <label class="f">ម៉ូដែល<input type="text" id="gmModel" list="gmList" value="${esc(st.geminiModel || GM_DEFAULT)}" oninput="S.settings.geminiModel=this.value.trim();save()"><datalist id="gmList"><option value="gemini-3.5-flash-lite">លឿនបំផុត (ណែនាំ)</option><option value="gemini-3.8-flash">គុណភាពល្អជាង</option><option value="gemini-flash-lite-latest"><option value="gemini-flash-latest"></datalist></label>
     <label class="f">ចំនួនមេរៀនសរសេរព្រមគ្នា (Key ឥតគិតថ្លៃ៖ ២-៣)<select onchange="S.settings.aiParallel=+this.value;save()">${[1,2,3,4].map(n => `<option value="${n}" ${(+st.aiParallel || 3) === n ? 'selected' : ''}>${toKh(n)}</option>`).join('')}</select></label>
     <label class="f">ផ្ញើទំព័រ PDF មេរៀនទៅ AI<select onchange="S.settings.aiUsePdf=this.value==='1';save()"><option value="1" ${st.aiUsePdf !== false ? 'selected' : ''}>បាទ/ចាស (ត្រូវតាមខ្លឹមសារសៀវភៅ)</option><option value="0" ${st.aiUsePdf === false ? 'selected' : ''}>ទេ (តាមឈ្មោះមេរៀន)</option></select></label>
     <datalist id="fontList"><option value="Khmer OS Siemreap"><option value="Khmer OS Battambang"><option value="Khmer OS Content"><option value="Khmer OS Muol Light"><option value="Khmer OS Muol"><option value="Khmer"><option value="Kantumruy Pro"><option value="Noto Sans Khmer"></datalist>`;
