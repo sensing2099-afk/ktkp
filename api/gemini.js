@@ -8,8 +8,8 @@ const ALLOWED = [/^models(\?pageSize=\d+)?$/, /^models\/[A-Za-z0-9._-]+:generate
 
 module.exports = async function handler(req, res) {
   // clean the key: people often paste it with spaces, new lines or quotes
-  const key = String(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '')
-    .replace(/[\s"'`\u200b-\u200d\ufeff]/g, '').replace(/^GEMINI_API_KEY=/i, '');
+  const key = String(process.env.GEMINI_API_KEY || process.env.GEMINI || process.env.GEMINI_KEY || process.env.GOOGLE_API_KEY || process.env.API_KEY || '')
+    .replace(/[\s"'`\u200b-\u200d\ufeff]/g, '').replace(/^[A-Z_]*=/, '');
   res.setHeader('Cache-Control', 'no-store');
 
   if (req.method === 'GET') {
