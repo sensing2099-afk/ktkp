@@ -34,18 +34,24 @@ module.exports = async function handler(req, res) {
     return res.status(400).json({ error: { message: 'Path not allowed' } });
   }
 
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 55000);
   try {
     const isPost = path.includes(':generateContent');
     const r = await fetch(BASE + path, {
       method: isPost ? 'POST' : 'GET',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: isPost ? JSON.stringify(payload.body || {}) : undefined,
+      signal: ctrl.signal,
     });
+    clearTimeout(timer);
     const text = await r.text();
     res.status(r.status);
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     return res.send(text);
   } catch (e) {
+    clearTimeout(timer);
+    if (e.name === 'AbortError') return res.status(504).json({ error: { code: 504, message: 'Gemini timeout' } });
     return res.status(502).json({ error: { message: 'Upstream error: ' + e.message } });
   }
 };

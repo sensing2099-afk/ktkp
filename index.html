@@ -465,7 +465,7 @@ const STEP_NAMES = ['ជំហានទី១','ជំហានទី២','ជ�
 const DEFAULT_SET = {
   office:'', cluster:'', school:'សាលាបឋមសិក្សា ព្រៃអា', teacherTitle:'អ្នកគ្រូ', teacher:'',
   principal:'នាយិកាសាលា', yearStart: 2026, autoDate: true, font:'Khmer OS Siemreap', headFont:'Khmer OS Muol Light', size: 12,
-  sigFillDate: false, smart: true, geminiKey: '', geminiModel: 'gemini-2.5-flash', aiUsePdf: true, theme: 'light'
+  sigFillDate: false, smart: true, geminiKey: '', geminiModel: 'gemini-2.5-flash', aiUsePdf: true, theme: 'light', aiParallel: 3
 };
 
 /* ================= state ================= */
@@ -1392,20 +1392,23 @@ function lessonTopic(row){ const t = String(row.content || ''); const m = t.matc
 
 /* ================= SMART: Gemini AI ================= */
 const AI_KEYS = ['objK','objS','objA','matT','matS','approach','s2t','s2c','s2s','s3t','s3c','s3s','s4t','s4c','s4s','s5t','s5c','s5s'];
-async function lessonPageImages(c, row, max = 3){
+const IMG_CACHE = new Map();
+async function lessonPageImages(c, row, max = 2){
   if(!c.pdfName) return [];
+  const ck = c.id + '|' + row.id + '|' + (c.pdfOffset || 0) + '|' + row.page;
+  if(IMG_CACHE.has(ck)) return IMG_CACHE.get(ck);
   try{
     const d = await getPdfDoc(c.id); if(!d) return [];
     const pr = pageRange(c, row); if(!pr) return [];
     const off = +c.pdfOffset || 0; const out = [];
     for(let p = pr[0]; p <= pr[1] && out.length < max; p++){
       const pn = p + off; if(pn < 1 || pn > d.numPages) continue;
-      const pg = await d.getPage(pn); const vp = pg.getViewport({ scale: 1.4 });
+      const pg = await d.getPage(pn); const base = pg.getViewport({ scale: 1 }); const vp = pg.getViewport({ scale: Math.min(1.6, 1100 / Math.max(base.width, base.height)) });
       const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
       await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
-      out.push(cv.toDataURL('image/jpeg', 0.75).split(',')[1]);
+      out.push(cv.toDataURL('image/jpeg', 0.7).split(',')[1]);
     }
-    return out;
+    IMG_CACHE.set(ck, out); return out;
   }catch(e){ console.warn(e); return []; }
 }
 function aiPrompt(c, row, hasImg){
@@ -1466,20 +1469,39 @@ async function gmFetch(path, opts = {}){
   if(res.status === 413) throw new Error('រូបភាពទំព័រ PDF ធំពេក សម្រាប់ server — សូមប្រើ Key ផ្ទាល់ខ្លួន ឬបិទ «ផ្ញើទំព័រ PDF»');
   return { res, j };
 }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function retryDelayMs(j, def){ try{ const d = ((j && j.error && j.error.details) || []).find(x => x.retryDelay); if(d){ const sec = parseFloat(d.retryDelay); if(sec > 0) return Math.min(65, sec + 1) * 1000; } }catch(e){} return def; }
+function bodyForModel(body, model){
+  const b = JSON.parse(JSON.stringify(body)); b.generationConfig = b.generationConfig || {};
+  // turn off "thinking" on 2.5 flash models: 3-5x faster and no truncated answers
+  if(/2\.5-flash/.test(model) && !b._noThink) b.generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  delete b._noThink; return b;
+}
 async function gmGenerate(body){
   const first = (S.settings.geminiModel || 'gemini-2.5-flash').trim().replace(/^models\//, '');
   const models = [first, ...GM_FALLBACK.filter(m => m !== first)];
   let lastErr;
   for(const model of models){
-    for(let attempt = 0; attempt < 3; attempt++){
-      const { res, j } = await gmFetch(`models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', body: JSON.stringify(body) });
-      if(res.ok){
+    let noThink = false, noSchema = false;
+    for(let attempt = 0; attempt < 4; attempt++){
+      const send = bodyForModel(Object.assign({}, body, { _noThink: noThink }), model);
+      if(noSchema && send.generationConfig) delete send.generationConfig.responseSchema;
+      let r;
+      try{ r = await gmFetch(`models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', body: JSON.stringify(send) }); }
+      catch(e){ if(e.status === 0 && attempt < 2){ lastErr = e.message; await sleep(3000); continue; } throw e; }
+      const { res, j } = r;
+      if(res.ok) {
         if(model !== first){ S.settings.geminiModel = model; save(); toast('បានប្ដូរម៉ូដែលទៅ ' + model, 3000); }
         return j;
       }
+      const msg = (j && j.error && j.error.message) || '';
+      if(res.status === 400 && /thinking/i.test(msg) && !noThink){ noThink = true; continue; }
+      if(res.status === 400 && /schema|response_schema|responseSchema/i.test(msg) && !noSchema){ noSchema = true; continue; }
       const err = gmError(res.status, j, model);
-      if(res.status === 503 || (res.status === 429 && attempt < 2 && !/limit: 0|free_tier/i.test(JSON.stringify(j || {})))){ lastErr = err; await new Promise(r => setTimeout(r, 12000 * (attempt + 1))); continue; }
-      if(res.status === 404 || res.status === 429 || (res.status === 400 && /model/i.test((j && j.error && j.error.message) || ''))){ lastErr = err; break; } // try next model
+      // temporary: overloaded / timeout / per-minute limit -> wait and retry
+      if([500, 502, 503, 504].includes(res.status) || !j){ lastErr = res.status === 504 ? 'server អស់ពេលរង់ចាំ (504)' : err; await sleep(2500 * (attempt + 1)); continue; }
+      if(res.status === 429 && !/limit: 0|PerDay|per day/i.test(JSON.stringify(j || {})) && attempt < 3){ lastErr = err; await sleep(retryDelayMs(j, 8000 * (attempt + 1))); continue; }
+      if(res.status === 404 || res.status === 429 || (res.status === 400 && /model/i.test(msg))){ lastErr = err; break; } // try next model
       throw new Error(err); // key / permission problems: stop
     }
   }
@@ -1504,13 +1526,19 @@ async function aiGenerate(c, row){
   if(aiMode() === 'none') throw new Error('មិនទាន់មាន API Key — សូមបញ្ចូល Key នៅទំព័រ «ការកំណត់»');
   const imgs = S.settings.aiUsePdf !== false ? await lessonPageImages(c, row) : [];
   const parts = [{ text: aiPrompt(c, row, imgs.length > 0) }, ...imgs.map(b => ({ inline_data: { mime_type: 'image/jpeg', data: b } }))];
-  const j = await gmGenerate({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.6, responseMimeType: 'application/json' } });
-  const cand = (j.candidates || [])[0];
-  if(!cand) throw new Error('AI មិនបានឆ្លើយ' + (j.promptFeedback && j.promptFeedback.blockReason ? ' (' + j.promptFeedback.blockReason + ')' : ''));
-  let txt = (cand.content?.parts || []).map(p => p.text || '').join('');
-  txt = txt.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
-  const s = txt.indexOf('{'), e = txt.lastIndexOf('}');
-  let data; try{ data = JSON.parse(txt.slice(s, e + 1)); }catch(err){ throw new Error('ចម្លើយ AI មិនពេញលេញ (' + (cand.finishReason || '') + ') — សូមចុចម្ដងទៀត'); }
+  const schema = { type: 'OBJECT', properties: Object.fromEntries(AI_KEYS.map(k => [k, { type: 'STRING' }])), required: AI_KEYS };
+  let data = null, lastFinish = '';
+  for(let tryNo = 0; tryNo < 2 && !data; tryNo++){
+    const j = await gmGenerate({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.5, maxOutputTokens: 8192, responseMimeType: 'application/json', responseSchema: schema } });
+    const cand = (j.candidates || [])[0];
+    if(!cand){ if(j.promptFeedback && j.promptFeedback.blockReason) throw new Error('AI មិនឆ្លើយ (' + j.promptFeedback.blockReason + ')'); continue; }
+    lastFinish = cand.finishReason || '';
+    let txt = (cand.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+    txt = txt.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+    const s = txt.indexOf('{'), e = txt.lastIndexOf('}');
+    try{ data = JSON.parse(txt.slice(s, e + 1)); }catch(err){ data = null; }
+  }
+  if(!data) throw new Error('ចម្លើយ AI មិនពេញលេញ' + (lastFinish ? ' (' + lastFinish + ')' : '') + ' — សូមចុចម្ដងទៀត');
   const o = S.plans[row.id] = S.plans[row.id] || {};
   for(const k of AI_KEYS){ let v = data[k]; if(Array.isArray(v)) v = v.join('\n'); if(typeof v === 'string' && v.trim()) o[k] = v.replace(/\\n/g, '\n').replace(/^\s*\*\s+/gm, '-').trim(); }
   o._ai = new Date().toISOString().slice(0, 16).replace('T', ' ') + (imgs.length ? ' • PDF' : '');
@@ -1518,10 +1546,11 @@ async function aiGenerate(c, row){
 }
 async function aiCurrent(){
   const [c, r] = curAndRow(); if(!r){ toast('សូមជ្រើសមេរៀន'); return; }
-  const btn = $('aiBtn'); if(btn){ btn.disabled = true; btn.textContent = '⏳ AI កំពុងសរសេរ...'; }
+  const btn = $('aiBtn'); const t0 = Date.now(); let tm = null;
+  if(btn){ btn.disabled = true; btn.textContent = '⏳ AI កំពុងសរសេរ...'; tm = setInterval(() => { const b = $('aiBtn'); if(b && b.disabled) b.textContent = `⏳ AI កំពុងសរសេរ... ${toKh(Math.round((Date.now() - t0) / 1000))}s`; }, 1000); }
   try{ const n = await aiGenerate(c, r); toast(n ? `AI បានសរសេរតាមទំព័រ PDF ${toKh(n)} ទំព័រ` : 'AI បានសរសេររួច (គ្មាន PDF — សរសេរតាមឈ្មោះមេរៀន)', 3500); }
-  catch(e){ toast('AI៖ ' + e.message, 5000); }
-  renderPlanEditor(); renderLessonList();
+  catch(e){ toast('AI៖ ' + e.message, 6000); }
+  clearInterval(tm); renderPlanEditor(); renderLessonList();
 }
 let aiStop = false;
 async function aiBatch(){
@@ -1533,22 +1562,37 @@ async function aiBatch(){
   showModal(`<h3 style="margin-top:0">🤖 បង្កើតកិច្ចតែងការដោយ AI</h3>
     <p>មេរៀនក្នុងបញ្ជីដែលកំពុងបង្ហាញ៖ <b>${toKh(all.length)}</b> (មិនទាន់ប្រើ AI៖ <b>${toKh(todo0.length)}</b>)</p>
     <label><input type="checkbox" id="aiRedo"> សរសេរឡើងវិញ ទាំងមេរៀនដែលបានប្រើ AI រួច</label>
-    <p class="muted">AI សរសេរម្ដងមួយមេរៀន (~១០-២០ វិនាទី/មេរៀន)។ ការកែដោយដៃលើផ្នែកដដែលនឹងត្រូវជំនួស។ ${c.pdfName ? 'នឹងផ្ញើទំព័រ PDF នៃមេរៀននីមួយៗទៅ AI។' : '<b>មិនទាន់មាន PDF</b> — AI នឹងសរសេរតាមឈ្មោះមេរៀនប៉ុណ្ណោះ (Upload PDF នៅទំព័រ «សៀវភៅ PDF» ដើម្បីឱ្យត្រូវខ្លឹមសារជាងនេះ)។'}</p>
+    <p class="muted">AI សរសេរព្រមគ្នា ${toKh(Math.min(4, +S.settings.aiParallel || 3))} មេរៀន (~៥-១០ វិនាទី/មេរៀន)។ ការកែដោយដៃលើផ្នែកដដែលនឹងត្រូវជំនួស។ ${c.pdfName ? 'នឹងផ្ញើទំព័រ PDF នៃមេរៀននីមួយៗទៅ AI។' : '<b>មិនទាន់មាន PDF</b> — AI នឹងសរសេរតាមឈ្មោះមេរៀនប៉ុណ្ណោះ (Upload PDF នៅទំព័រ «សៀវភៅ PDF» ដើម្បីឱ្យត្រូវខ្លឹមសារជាងនេះ)។'}</p>
     <div id="aiProg" class="hint" style="display:none"></div>
     <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" id="aiCancel" onclick="aiStop=true;closeModal()">បិទ</button><button class="btn pri" id="aiGo">ចាប់ផ្ដើម</button></div>`);
   $('aiGo').onclick = async () => {
     const list = $('aiRedo').checked ? all : todo0;
     if(!list.length){ toast('គ្មានមេរៀនត្រូវសរសេរ'); return; }
     aiStop = false; $('aiGo').disabled = true; $('aiCancel').textContent = 'ឈប់'; $('aiCancel').onclick = () => { aiStop = true; };
-    const pg = $('aiProg'); pg.style.display = ''; let ok = 0, fail = 0;
-    for(let i = 0; i < list.length && !aiStop; i++){
-      pg.innerHTML = `កំពុងសរសេរ ${toKh(i + 1)}/${toKh(list.length)}៖ <b>${esc(list[i].content)}</b><br>ជោគជ័យ ${toKh(ok)} • បរាជ័យ ${toKh(fail)}`;
-      try{ await aiGenerate(c, list[i]); ok++; }catch(e){ fail++; pg.innerHTML += `<br><span style="color:#b3261e">${esc(e.message)}</span>`; if(/API Key|Key នេះ|សិទ្ធិ|ភ្ជាប់ទៅ Google|ទីតាំង/.test(e.message)) break; await new Promise(r => setTimeout(r, 1500)); }
-      renderLessonList(); if(list[i].id === plSel) renderPlanEditor();
-    }
-    pg.innerHTML = `រួចរាល់៖ ជោគជ័យ ${toKh(ok)} • បរាជ័យ ${toKh(fail)}${aiStop ? ' (បានឈប់)' : ''}`;
+    const pg = $('aiProg'); pg.style.display = '';
+    const r = await aiRunMany(list.map(x => ({ c, r: x })), pg);
+    pg.innerHTML = `រួចរាល់៖ ជោគជ័យ ${toKh(r.ok)} • បរាជ័យ ${toKh(r.fail)}${aiStop ? ' (បានឈប់)' : ''}${r.errs.length ? '<br><span style="color:var(--bad)">' + esc(r.errs[r.errs.length - 1]) + '</span>' : ''}`;
     $('aiCancel').textContent = 'បិទ'; $('aiCancel').onclick = closeModal;
   };
+}
+/* run AI over many lessons with a small worker pool (faster), stop on fatal errors */
+async function aiRunMany(items, pg){
+  const conc = Math.max(1, Math.min(4, +S.settings.aiParallel || 3));
+  let next = 0, ok = 0, fail = 0, done = 0, fatal = false; const errs = []; const t0 = Date.now();
+  const paint = (cur) => { if(!pg) return; const el = (Date.now() - t0) / 1000; const eta = done ? Math.round(el / done * (items.length - done)) : 0;
+    pg.innerHTML = `<div style="height:8px;background:var(--line);border-radius:8px;overflow:hidden;margin-bottom:6px"><i style="display:block;height:100%;width:${done / items.length * 100}%;background:var(--leaf);transition:.3s"></i></div>
+      ${toKh(done)}/${toKh(items.length)} • ជោគជ័យ ${toKh(ok)} • បរាជ័យ ${toKh(fail)}${eta ? ` • នៅសល់ប្រហែល ${toKh(Math.ceil(eta / 60))} នាទី` : ''}<br><span class="muted">${cur ? 'កំពុងសរសេរ៖ ' + esc(cur) : ''}</span>${errs.length ? '<br><span style="color:var(--bad)">' + esc(errs[errs.length - 1]) + '</span>' : ''}`; };
+  paint('');
+  const worker = async () => {
+    while(!aiStop && !fatal && next < items.length){
+      const it = items[next++]; paint(it.r.content);
+      try{ await aiGenerate(it.c, it.r); ok++; }
+      catch(e){ fail++; errs.push(it.r.content + ' — ' + e.message); if(/API Key|Key នេះ|សិទ្ធិ|ទីតាំង|server មិនទាន់មាន|PerDay|per day|ថ្ងៃ/i.test(e.message)) fatal = true; }
+      done++; paint(''); renderLessonList(); if(it.r.id === plSel) renderPlanEditor();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(conc, items.length) }, (_, i) => sleep(i * 700).then(worker)));
+  return { ok, fail, errs };
 }
 
 /* ================= settings & template UI ================= */
@@ -1572,6 +1616,7 @@ function renderSettings(){
     <div style="grid-column:1/-1;border-top:1px solid var(--line);padding-top:8px"><b style="color:var(--brand)">🤖 AI (Google Gemini)</b> <span class="muted">— យក API Key ឥតគិតថ្លៃពី aistudio.google.com/apikey • Key រក្សាទុកតែក្នុង browser នេះ</span><br><span class="muted">${SERVER_AI ? '✔ Server សាលាមាន Key រួចហើយ — អាចទុកប្រអប់ខាងក្រោមទទេ ហើយប្រើបានភ្លាម។ បើដាក់ Key ផ្ទាល់ខ្លួន នឹងប្រើ Key របស់អ្នកជំនួស។' : 'Server សាលាមិនទាន់មាន Key — សូមដាក់ Key ផ្ទាល់ខ្លួន។'}</span></div>
     <label class="f">Gemini API Key<span class="row" style="flex-wrap:nowrap;gap:4px"><input type="text" id="gmKey" autocomplete="off" autocorrect="off" spellcheck="false" name="gm-key-${Date.now()}" style="-webkit-text-security:disc;font-family:monospace" value="${esc(st.geminiKey || '')}" placeholder="បិទភ្ជាប់ Key ទីនេះ (AIza...)" oninput="S.settings.geminiKey=cleanKey(this.value);save();renderAiState()"><button class="btn sm" type="button" onclick="const i=$('gmKey');i.style.webkitTextSecurity=i.style.webkitTextSecurity==='none'?'disc':'none'">👁</button><button class="btn sm ok" type="button" onclick="testGeminiKey()">សាកល្បង</button></span><span id="gmTest" style="font-size:12.5px"></span></label>
     <label class="f">ម៉ូដែល<input type="text" id="gmModel" list="gmList" value="${esc(st.geminiModel || 'gemini-2.5-flash')}" oninput="S.settings.geminiModel=this.value.trim();save()"><datalist id="gmList"><option value="gemini-2.5-flash"><option value="gemini-2.5-pro"><option value="gemini-2.5-flash-lite"></datalist></label>
+    <label class="f">ចំនួនមេរៀនសរសេរព្រមគ្នា (Key ឥតគិតថ្លៃ៖ ២-៣)<select onchange="S.settings.aiParallel=+this.value;save()">${[1,2,3,4].map(n => `<option value="${n}" ${(+st.aiParallel || 3) === n ? 'selected' : ''}>${toKh(n)}</option>`).join('')}</select></label>
     <label class="f">ផ្ញើទំព័រ PDF មេរៀនទៅ AI<select onchange="S.settings.aiUsePdf=this.value==='1';save()"><option value="1" ${st.aiUsePdf !== false ? 'selected' : ''}>បាទ/ចាស (ត្រូវតាមខ្លឹមសារសៀវភៅ)</option><option value="0" ${st.aiUsePdf === false ? 'selected' : ''}>ទេ (តាមឈ្មោះមេរៀន)</option></select></label>
     <datalist id="fontList"><option value="Khmer OS Siemreap"><option value="Khmer OS Battambang"><option value="Khmer OS Content"><option value="Khmer OS Muol Light"><option value="Khmer OS Muol"><option value="Khmer"><option value="Kantumruy Pro"><option value="Noto Sans Khmer"></datalist>`;
 }
@@ -1709,11 +1754,7 @@ async function dashAiWeek(a, b){
   if(!confirm(`ឱ្យ AI សរសេរកិច្ចតែងការ ${toKh(list.length)} មេរៀន (${khShort(a)} – ${khShort(b)})?`)) return;
   showModal(`<h3 style="margin-top:0">🤖 AI កំពុងសរសេរ</h3><div id="aiProg" class="hint"></div><div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" id="aiCancel">ឈប់</button></div>`);
   aiStop = false; $('aiCancel').onclick = () => { aiStop = true; };
-  let ok = 0, fail = 0; const pg = $('aiProg');
-  for(let i = 0; i < list.length && !aiStop; i++){
-    pg.innerHTML = `${toKh(i + 1)}/${toKh(list.length)}៖ <b>${esc(list[i].c.subject)} — ${esc(list[i].r.content)}</b><br>ជោគជ័យ ${toKh(ok)} • បរាជ័យ ${toKh(fail)}`;
-    try{ await aiGenerate(list[i].c, list[i].r); ok++; }catch(e){ fail++; pg.innerHTML += `<br><span style="color:var(--bad)">${esc(e.message)}</span>`; if(/API Key|Key នេះ|សិទ្ធិ|ភ្ជាប់ទៅ Google|ទីតាំង|server/i.test(e.message)) break; }
-  }
+  const pg = $('aiProg'); const { ok, fail } = await aiRunMany(list, pg);
   pg.innerHTML = `រួចរាល់៖ ជោគជ័យ ${toKh(ok)} • បរាជ័យ ${toKh(fail)}`; $('aiCancel').textContent = 'បិទ'; $('aiCancel').onclick = () => { closeModal(); renderDash(); };
 }
 const PAGE_META = {
